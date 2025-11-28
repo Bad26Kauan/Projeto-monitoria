@@ -1,0 +1,93 @@
+import pandas as pd
+import random
+
+print("=== PROCESSAMENTO MONITORIA ===")
+
+# Carregar dados
+notas = pd.read_excel('Resultado Atualizados.xlsx')
+ira = pd.read_excel('IRA Geral.xlsx')
+mapa = pd.read_excel('mapeamento_final_corrigido.xlsx')
+
+# CORREÇÃO: Extrair apenas números das notas
+def extrair_nota(valor):
+    if pd.isna(valor):
+        return None
+    texto = str(valor)
+    # Buscar primeiro número (ex: "10 entrevista /9 prova" → 10)
+    for palavra in texto.split():
+        try:
+            return float(palavra.replace(',', '.'))
+        except:
+            continue
+    return None
+
+notas['Nota'] = notas['Nota corrigida'].apply(extrair_nota)
+ira['IRA'] = ira['IRA'].astype(str).str.replace(',', '.').astype(float)
+
+# Filtrar apenas notas válidas
+notas = notas[notas['Nota'].notna()]
+notas = notas[~notas['Aluno'].str.contains('NENHUM INSCRITO', na=False)]
+
+print(f"📊 {len(notas)} notas válidas encontradas")
+
+# Criar mapeamento
+mapeamento = {str(row['Disciplina']).replace('"', '').strip(): 
+             {'curso': row['Curso'], 'vagas': row['Vagas']} 
+             for _, row in mapa.iterrows()}
+
+# Processar cada aluno
+dados = []
+for _, aluno in notas.iterrows():
+    nome = aluno['Aluno']
+    disc = str(aluno['Disciplina']).replace('"', '').strip()
+    nota = aluno['Nota']
+    
+    # Buscar curso
+    info = mapeamento.get(disc, {'curso': 'NÃO MAPEADO', 'vagas': 0})
+    
+    # Buscar IRA
+    ira_valor = 0
+    for _, ira_row in ira.iterrows():
+        if pd.notna(ira_row['IRA']):
+            nome_ira = str(ira_row['Nome do Aluno']).upper()
+            if nome.upper() in nome_ira or nome_ira in nome.upper():
+                ira_valor = ira_row['IRA']
+                break
+    
+    media = (nota + ira_valor) / 2
+    
+    dados.append({
+        'Disciplina': disc, 'Aluno': nome, 'Curso': info['curso'],
+        'Vagas': info['vagas'], 'Nota': nota, 'IRA': ira_valor, 'Média_Final': media
+    })
+
+# Criar resultado final
+df = pd.DataFrame(dados)
+df = df.sort_values(['Disciplina', 'Média_Final'], ascending=[True, False])
+df['Posição'] = df.groupby('Disciplina').cumcount() + 1
+df['Status_Seleção'] = ['Aprovado' if pos <= vagas else 'Desclassificado' 
+                       for pos, vagas in zip(df['Posição'], df['Vagas'])]
+
+# Sortear bolsas
+bolsistas = []
+for curso in [c for c in df['Curso'].unique() if c != 'NÃO MAPEADO']:
+    disciplinas = df[df['Curso'] == curso]['Disciplina'].unique()
+    if len(disciplinas) >= 3:
+        bolsistas.extend(random.sample(list(disciplinas), 3))
+
+df['Status_Bolsa'] = ['Bolsista' if disc in bolsistas else 'Não Bolsista' 
+                     for disc in df['Disciplina']]
+
+# Análises
+print("\n📊 CURSOS COM MAIS VAGAS:")
+for curso, vagas in mapa.groupby('Curso')['Vagas'].sum().sort_values(ascending=False).items():
+    print(f"  {curso}: {vagas} vagas")
+
+print("\n📊 DISCIPLINAS MAIS POPULARES:")
+for disc, alunos in df['Disciplina'].value_counts().head(5).items():
+    print(f"  {disc}: {alunos} alunos")
+
+# Salvar
+df.to_excel('RESULTADO_FINAL_100_PORCENTO.xlsx', index=False)
+
+print(f"\n✅ CONCLUÍDO! {len(df)} alunos processados")
